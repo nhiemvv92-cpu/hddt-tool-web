@@ -1,0 +1,18 @@
+{
+  "users": {
+    "ntpie.kem": {
+      "salt": "9ba6b4349bb85969fd2c6b4ddaa64c64",
+      "hash": "717b7ffca17af885d2dcfa73010051e7dd2846c0baa81761b9bf934395108aff",
+      "iters": 600000,
+      "role": "admin",
+      "menus": []
+    },
+    "ntpie.py": {
+      "salt": "0b700cda622fde4e2d3db5c941dff7d7",
+      "hash": "631ae300d33514e142e539b385697334e40b664f2959f8873df7e02fdb4eb8d5",
+      "iters": 600000,
+      "role": "admin",
+      "menus": []
+    }
+  }
+}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bộ công cụ hóa đơn điện tử</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">
+        <div class="badge">HĐ</div>
+        <div class="brand-text"><small>Bộ Công Cụ</small><b>Hỗ Trợ HDDT</b><i>by NT_VK</i></div>
+      </div>
+      <div class="caption">CHỌN CÔNG CỤ</div>
+      <nav id="nav" aria-label="Công cụ"></nav>
+      <div class="side-foot">
+        <div class="userbox"><span class="who" id="whoami"></span><button type="button" class="btn-out" id="logout">Đăng xuất</button></div>
+        <div class="themes-label">Màu giao diện</div>
+        <div class="themes" id="themes"></div>
+        <div class="version" id="version"></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="top">
+        <h1 id="page-title">&nbsp;</h1>
+        <p id="page-desc">&nbsp;</p>
+      </header>
+      <section class="content">
+        <div class="card" id="card"><div class="loading">Đang tải...</div></div>
+      </section>
+    </main>
+  </div>
+  <noscript><p style="padding:24px">Cần bật JavaScript để dùng công cụ này.</p></noscript>
+  <script src="/truyen_file.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

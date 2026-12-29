@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: hddt-tool-web
+    env: docker
+    plan: free
+    region: singapore
+    envVars:
+      - key: HDDT_SECURE_COOKIE
+        value: "1"
+      - key: HDDT_TRUST_PROXY
+        value: "1"
+      - key: HDDT_MAX_MB
+        value: "50"
+      - key: HDDT_KEEP_HOURS
+        value: "1"
+      - key: HDDT_SESSION_MIN
+        value: "60"

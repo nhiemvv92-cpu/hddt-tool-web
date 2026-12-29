@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đăng nhập - Bộ công cụ hóa đơn điện tử</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand login-brand">
+      <div class="hero"><i class="ring"></i><i class="ring"></i><i class="ring"></i><div class="badge">HĐ</div><span class="sat s1"><svg viewBox="0 0 32 32"><path d="M6 4h20v24H6zM6 11h20M6 17h20M6 23h20M13 11v17M19 11v17"/></svg></span><span class="sat s2"><svg viewBox="0 0 32 32"><path d="M8 3h16v26H8zM11 7h10v5H11zM12 17h1M16 17h1M20 17h1M12 21h1M16 21h1M20 21h1M12 25h1M16 25h5"/></svg></span><span class="sat s3"><svg viewBox="0 0 32 32"><path d="M6 12h17v9a7 7 0 0 1-7 7h-3a7 7 0 0 1-7-7zM23 14h2a4 4 0 0 1 0 8h-2M11 3v5M17 3v5"/></svg></span></div>
+      <div class="brand-text"><small>Bộ Công Cụ</small><b>Hỗ Trợ HDDT</b><i>by NT_VK</i></div>
+    </div>
+    <p class="greet"><b id="greet">Xin chào!</b> <span class="wave">👋</span><br><span>Rất vui được gặp lại bạn. Đăng nhập để bắt đầu nhé.</span></p>
+    <form id="f" novalidate autocomplete="on">
+      <label class="lbl" for="u">Tên đăng nhập</label>
+      <span class="o o-u"><input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></span>
+      <label class="lbl" for="p">Mật khẩu</label>
+      <span class="o o-p"><input id="p" name="password" type="password" autocomplete="current-password" required></span>
+      <div id="err" class="login-err" role="alert" hidden></div>
+      <button id="go" class="btn primary login-btn" type="submit">ĐĂNG NHẬP</button>
+    </form>
+    <p class="login-note">Dữ liệu bạn tải lên chỉ dùng để xử lý và được xóa khi đăng xuất hoặc hết phiên.</p>
+  </main>
+  <noscript><p style="padding:24px">Cần bật JavaScript để đăng nhập.</p></noscript>
+  <script src="/login.js"></script>
+</body>
+</html>
