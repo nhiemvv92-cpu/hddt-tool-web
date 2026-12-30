@@ -200,6 +200,8 @@ def run_job(job, ctx):
     finally:
         job.finished = time.time()
         shutil.rmtree(job.in_dir, ignore_errors=True)         # xóa ngay file khách hàng đã tải lên
+        import gc
+        gc.collect()
 
 
 def _fail(job, msg):
