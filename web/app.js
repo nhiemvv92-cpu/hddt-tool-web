@@ -53,7 +53,19 @@
   function getJSON(url) {
     return fetch(url, { cache: 'no-store' }).then(function (r) {
       if (r.status === 401) { location.href = '/login'; throw new Error('Phiên đăng nhập đã hết hạn.'); }
-      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('Lỗi ' + r.status)); return j; });
+      return r.text().then(function (txt) {
+        var j;
+        try {
+          j = JSON.parse(txt);
+        } catch (e) {
+          if (r.status >= 502 && r.status <= 504) {
+            throw new Error('Máy chủ đang khởi động lại hoặc quá tải RAM (HTTP ' + r.status + '). Vui lòng chờ vài giây rồi thử lại.');
+          }
+          throw new Error('Máy chủ trả về dữ liệu không hợp lệ (HTTP ' + r.status + '). Vui lòng thử lại.');
+        }
+        if (!r.ok) throw new Error(j.error || ('Lỗi ' + r.status));
+        return j;
+      });
     });
   }
 
