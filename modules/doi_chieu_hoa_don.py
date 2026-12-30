@@ -175,11 +175,14 @@ def _read_sheet_rows(filepath):
     if ext == ".xls":
         raise ValueError("Định dạng .xls cũ chưa được hỗ trợ. Hãy mở bằng Excel và Lưu thành .xlsx.")
     try:
-        wb = openpyxl.load_workbook(filepath, data_only=True)
-        sheets = []
-        for ws in wb.worksheets:
-            grid = [[c for c in row] for row in ws.iter_rows(values_only=True)]
-            sheets.append((ws.title, grid))
+        wb = openpyxl.load_workbook(filepath, data_only=True, read_only=True)
+        try:
+            sheets = []
+            for ws in wb.worksheets:
+                grid = [[c for c in row] for row in ws.iter_rows(values_only=True)]
+                sheets.append((ws.title, grid))
+        finally:
+            wb.close()
         return sheets
     except PermissionError:
         raise
@@ -321,23 +324,30 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
     """
     selected_pairs: list các cặp được chọn, vd ['KVS-KVE', 'KVS-SO', 'KVE-SO']
     loaded_data: dict chứa dữ liệu đã đọc {'KVS': (headers, rows, code_idx), ...}
+    Dùng chế độ write_only để tiết kiệm RAM tối đa (phù hợp server 512 MB).
     """
-    out_wb = openpyxl.Workbook()
-    out_wb.remove(out_wb.active)
+    import gc
+    from openpyxl.cell import WriteOnlyCell
+
+    out_wb = openpyxl.Workbook(write_only=True)
 
     FONT_FAMILY = "Arial"
     header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
     header_font = Font(name=FONT_FAMILY, size=10, bold=True, color="FFFFFF")
+    header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    center_align = Alignment(horizontal="center")
     title_font = Font(name=FONT_FAMILY, size=13, bold=True, color="1F4E78")
     subtitle_font = Font(name=FONT_FAMILY, size=10, italic=True, color="595959")
     regular_font = Font(name=FONT_FAMILY, size=10, color="000000")
     bold_font = Font(name=FONT_FAMILY, size=10, bold=True, color="000000")
 
-    # Màu xanh cho dòng TRÙNG, màu đỏ cho dòng KHÔNG TRÙNG
+    # Màu xanh cho dòng TRÙNG, màu đỏ cho dòng KHÔNG TRÙNG (tạo sẵn ngoài vòng lặp để giảm RAM)
     green_fill = PatternFill(start_color="D9EAD3", end_color="D9EAD3", fill_type="solid")
     green_font = Font(name=FONT_FAMILY, size=10, color="1E4620")
+    green_font_bold = Font(name=FONT_FAMILY, size=10, bold=True, color="1E4620")
     red_fill = PatternFill(start_color="F4CCCC", end_color="F4CCCC", fill_type="solid")
     red_font = Font(name=FONT_FAMILY, size=10, color="7F0000")
+    red_font_bold = Font(name=FONT_FAMILY, size=10, bold=True, color="7F0000")
     zebra_fill = PatternFill(start_color="F9FAFC", end_color="F9FAFC", fill_type="solid")
 
     thin_side = Side(style="thin", color="D9D9D9")
@@ -345,19 +355,38 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
     cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
     header_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=med_bottom)
 
-    def auto_fit_columns(ws, min_col, max_col, max_row, extra_widths=None):
-        for col_idx in range(min_col, max_col + 1):
-            col_letter = get_column_letter(col_idx)
-            max_len = 10
-            for row_idx in range(1, min(max_row + 1, 200)):
-                val = ws.cell(row_idx, col_idx).value
-                if val is not None:
-                    s = str(val)
-                    if len(s) > max_len:
-                        max_len = min(len(s), 42)
-            if extra_widths and col_idx in extra_widths:
-                max_len = extra_widths[col_idx]
-            ws.column_dimensions[col_letter].width = max_len + 4
+    def make_cell(ws, val, font=None, fill=None, border=None, align=None, num_fmt=None):
+        c = WriteOnlyCell(ws, value=val)
+        if font is not None:
+            c.font = font
+        if fill is not None:
+            c.fill = fill
+        if border is not None:
+            c.border = border
+        if align is not None:
+            c.alignment = align
+        if num_fmt is not None:
+            c.number_format = num_fmt
+        return c
+
+    def calc_widths(headers, rows, extra_widths=None):
+        widths = {}
+        sample = rows[:200]
+        for idx in range(len(headers)):
+            max_len = max(10, min(len(str(headers[idx])) if headers[idx] is not None else 0, 42))
+            for r in sample:
+                if idx < len(r) and r[idx] is not None:
+                    ln = min(len(str(r[idx])), 42)
+                    if ln > max_len:
+                        max_len = ln
+            if extra_widths and (idx + 1) in extra_widths:
+                max_len = extra_widths[idx + 1]
+            widths[idx + 1] = max_len + 4
+        return widths
+
+    def apply_widths(ws, widths):
+        for col_idx, w in widths.items():
+            ws.column_dimensions[get_column_letter(col_idx)].width = w
 
     display_name_map = {
         "KVS": "KVS",
@@ -379,24 +408,28 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
         if b not in involved_keys:
             involved_keys.append(b)
 
+    # Xây dựng các chiều so sánh từ các cặp được chọn
+    comparisons = []
+    for pair in selected_pairs:
+        left_k, right_k = pair.split("-")
+        pair_label = f"{display_name_map[left_k]} - {display_name_map[right_k]}"
+        comparisons.append((pair_label, left_k, right_k))
+        comparisons.append((pair_label, right_k, left_k))
+
     # Sheet Tổng hợp đối chiếu
     ws_sum = out_wb.create_sheet(title="Tong_Hop_Doi_Chieu")
     ws_sum.views.sheetView[0].showGridLines = True
-    ws_sum["A1"] = "BÁO CÁO TỔNG HỢP SẮP XẾP & ĐỐI CHIẾU LỌC TRÙNG HÓA ĐƠN"
-    ws_sum["A1"].font = title_font
-    ws_sum["A2"] = "Nguyên tắc sắp xếp: Tăng dần tự nhiên theo Mã hóa đơn / Mã giao dịch (dòng trống mã xếp cuối)"
-    ws_sum["A2"].font = subtitle_font
+    apply_widths(ws_sum, {1: 10, 2: 20, 3: 32, 4: 19, 5: 24, 6: 26, 7: 20})
 
-    ws_sum["A4"] = "QUY ƯỚC MÀU SẮC:"
-    ws_sum["A4"].font = bold_font
-    ws_sum["B4"] = "Màu xanh = TRÙNG KHỚP"
-    ws_sum["B4"].fill = green_fill
-    ws_sum["B4"].font = green_font
-    ws_sum["B4"].border = cell_border
-    ws_sum["C4"] = "Màu đỏ = KHÔNG TRÙNG"
-    ws_sum["C4"].fill = red_fill
-    ws_sum["C4"].font = red_font
-    ws_sum["C4"].border = cell_border
+    ws_sum.append([make_cell(ws_sum, "BÁO CÁO TỔNG HỢP SẮP XẾP & ĐỐI CHIẾU LỌC TRÙNG HÓA ĐƠN", font=title_font)])
+    ws_sum.append([make_cell(ws_sum, "Nguyên tắc sắp xếp: Tăng dần tự nhiên theo Mã hóa đơn / Mã giao dịch (dòng trống mã xếp cuối)", font=subtitle_font)])
+    ws_sum.append([])
+    ws_sum.append([
+        make_cell(ws_sum, "QUY ƯỚC MÀU SẮC:", font=bold_font),
+        make_cell(ws_sum, "Màu xanh = TRÙNG KHỚP", font=green_font, fill=green_fill, border=cell_border),
+        make_cell(ws_sum, "Màu đỏ = KHÔNG TRÙNG", font=red_font, fill=red_fill, border=cell_border),
+    ])
+    ws_sum.append([])
 
     sum_headers = [
         "STT",
@@ -408,55 +441,25 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
         "Tỷ lệ trùng (%)",
     ]
     header_row = 6
-    for c_idx, h in enumerate(sum_headers, start=1):
-        cell = ws_sum.cell(header_row, c_idx, h)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = header_border
     ws_sum.row_dimensions[header_row].height = 28
-
-    # Xây dựng các chiều so sánh từ các cặp được chọn
-    comparisons = []
-    for pair in selected_pairs:
-        left_k, right_k = pair.split("-")
-        pair_label = f"{display_name_map[left_k]} - {display_name_map[right_k]}"
-        comparisons.append((pair_label, left_k, right_k))
-        comparisons.append((pair_label, right_k, left_k))
+    ws_sum.append([make_cell(ws_sum, h, font=header_font, fill=header_fill, border=header_border, align=header_align) for h in sum_headers])
 
     for idx, (pair_label, src_k, tgt_k) in enumerate(comparisons):
         r = header_row + 1 + idx
-        src_headers, src_rows, src_code_idx = loaded_data[src_k]
+        _src_headers, src_rows, _src_code_idx = loaded_data[src_k]
         sheet_name = f"SS_{display_name_map[src_k]}_vs_{display_name_map[tgt_k]}"
         end_r = 4 + len(src_rows)
+        row_bg = zebra_fill if idx % 2 == 1 else None
 
-        ws_sum.cell(r, 1, idx + 1).alignment = Alignment(horizontal="center")
-        ws_sum.cell(r, 2, pair_label).alignment = Alignment(horizontal="center")
-        ws_sum.cell(r, 3, f"{display_name_map[src_k]} đối chiếu sang {display_name_map[tgt_k]}")
-
-        c_tot = ws_sum.cell(r, 4, f"=COUNTA('{sheet_name}'!A5:A{end_r})")
-        c_tot.number_format = "#,##0"
-
-        c_dup = ws_sum.cell(r, 5, f"=COUNTIF('{sheet_name}'!A5:A{end_r}, \"TRÙNG\")")
-        c_dup.number_format = "#,##0"
-        c_dup.fill = green_fill
-        c_dup.font = green_font
-
-        c_unq = ws_sum.cell(r, 6, f"=COUNTIF('{sheet_name}'!A5:A{end_r}, \"KHÔNG TRÙNG\")")
-        c_unq.number_format = "#,##0"
-        c_unq.fill = red_fill
-        c_unq.font = red_font
-
-        c_pct = ws_sum.cell(r, 7, f"=IF(D{r}>0, E{r}/D{r}, 0)")
-        c_pct.number_format = "0.0%"
-
-        for col_i in range(1, 8):
-            cell = ws_sum.cell(r, col_i)
-            cell.border = cell_border
-            if col_i not in (5, 6):
-                cell.font = regular_font
-                if idx % 2 == 1:
-                    cell.fill = zebra_fill
+        ws_sum.append([
+            make_cell(ws_sum, idx + 1, font=regular_font, fill=row_bg, border=cell_border, align=center_align),
+            make_cell(ws_sum, pair_label, font=regular_font, fill=row_bg, border=cell_border, align=center_align),
+            make_cell(ws_sum, f"{display_name_map[src_k]} đối chiếu sang {display_name_map[tgt_k]}", font=regular_font, fill=row_bg, border=cell_border),
+            make_cell(ws_sum, f"=COUNTA('{sheet_name}'!A5:A{end_r})", font=regular_font, fill=row_bg, border=cell_border, num_fmt="#,##0"),
+            make_cell(ws_sum, f"=COUNTIF('{sheet_name}'!A5:A{end_r}, \"TRÙNG\")", font=green_font, fill=green_fill, border=cell_border, num_fmt="#,##0"),
+            make_cell(ws_sum, f"=COUNTIF('{sheet_name}'!A5:A{end_r}, \"KHÔNG TRÙNG\")", font=red_font, fill=red_fill, border=cell_border, num_fmt="#,##0"),
+            make_cell(ws_sum, f"=IF(D{r}>0, E{r}/D{r}, 0)", font=regular_font, fill=row_bg, border=cell_border, num_fmt="0.0%"),
+        ])
 
     # Biểu đồ cột xếp chồng trên sheet Tổng hợp
     last_sum_row = header_row + len(comparisons)
@@ -480,43 +483,33 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
         chart.height = 10
         ws_sum.add_chart(chart, f"A{last_sum_row + 3}")
 
-    auto_fit_columns(ws_sum, 1, 7, last_sum_row, {1: 6, 2: 16, 3: 28, 4: 15, 5: 20, 6: 22, 7: 16})
-
     # Tạo các sheet dữ liệu đã sắp xếp tăng dần
     for k in involved_keys:
         headers, rows, code_idx = loaded_data[k]
         lbl = display_name_map[k]
         ws = out_wb.create_sheet(title=f"{lbl}_SapXep")
         ws.views.sheetView[0].showGridLines = True
-        ws["A1"] = f"DỮ LIỆU {lbl} ĐÃ SẮP XẾP TĂNG DẦN"
-        ws["A1"].font = title_font
-        ws["A2"] = f"Tổng số dòng: {len(rows):,} | Sắp xếp tăng dần theo cột '{headers[code_idx]}'"
-        ws["A2"].font = subtitle_font
+        apply_widths(ws, calc_widths(headers, rows))
+        ws.freeze_panes = "A5"
+        ws.auto_filter.ref = f"A4:{get_column_letter(len(headers))}{4 + len(rows)}"
 
-        hdr_row = 4
-        for c_i, h in enumerate(headers, start=1):
-            cell = ws.cell(hdr_row, c_i, h)
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            cell.border = header_border
-        ws.row_dimensions[hdr_row].height = 26
+        ws.append([make_cell(ws, f"DỮ LIỆU {lbl} ĐÃ SẮP XẾP TĂNG DẦN", font=title_font)])
+        ws.append([make_cell(ws, f"Tổng số dòng: {len(rows):,} | Sắp xếp tăng dần theo cột '{headers[code_idx]}'", font=subtitle_font)])
+        ws.append([])
+        ws.row_dimensions[4].height = 26
+        ws.append([make_cell(ws, h, font=header_font, fill=header_fill, border=header_border, align=header_align) for h in headers])
 
         m_cols = detect_money_cols(headers)
         for r_offset, row_data in enumerate(rows):
-            r_idx = hdr_row + 1 + r_offset
-            for c_i, val in enumerate(row_data, start=1):
-                cell = ws.cell(r_idx, c_i, val)
-                cell.font = regular_font
-                cell.border = cell_border
-                if r_offset % 2 == 1:
-                    cell.fill = zebra_fill
-                if (c_i - 1) in m_cols and isinstance(val, (int, float)):
-                    cell.number_format = "#,##0"
-
-        ws.freeze_panes = "A5"
-        ws.auto_filter.ref = f"A4:{get_column_letter(len(headers))}{hdr_row + len(rows)}"
-        auto_fit_columns(ws, 1, len(headers), hdr_row + len(rows))
+            row_bg = zebra_fill if r_offset % 2 == 1 else None
+            out_row = [
+                make_cell(
+                    ws, val, font=regular_font, fill=row_bg, border=cell_border,
+                    num_fmt="#,##0" if (c_idx in m_cols and isinstance(val, (int, float))) else None,
+                )
+                for c_idx, val in enumerate(row_data)
+            ]
+            ws.append(out_row)
 
     # Tạo các sheet đối chiếu tô màu xanh / đỏ
     for pair_label, src_k, tgt_k in comparisons:
@@ -525,26 +518,21 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
         src_lbl = display_name_map[src_k]
         tgt_lbl = display_name_map[tgt_k]
 
+        full_headers = ["Trạng thái lọc trùng", f"Ghi chú đối chiếu ({tgt_lbl})"] + headers
         ws = out_wb.create_sheet(title=f"SS_{src_lbl}_vs_{tgt_lbl}")
         ws.views.sheetView[0].showGridLines = True
-        ws["A1"] = f"SO SÁNH CẶP [{pair_label}]: {src_lbl} ĐỐI CHIẾU SANG {tgt_lbl}"
-        ws["A1"].font = title_font
-        ws["A2"] = f"Màu xanh = TRÙNG (Có trong {tgt_lbl}) | Màu đỏ = KHÔNG TRÙNG (Không có trong {tgt_lbl})"
-        ws["A2"].font = subtitle_font
+        apply_widths(ws, calc_widths(full_headers, [([None, None] + list(r)) for r in rows[:200]], {1: 20, 2: 28}))
+        ws.freeze_panes = "C5"
+        ws.auto_filter.ref = f"A4:{get_column_letter(len(full_headers))}{4 + len(rows)}"
 
-        full_headers = ["Trạng thái lọc trùng", f"Ghi chú đối chiếu ({tgt_lbl})"] + headers
-        hdr_row = 4
-        for c_i, h in enumerate(full_headers, start=1):
-            cell = ws.cell(hdr_row, c_i, h)
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            cell.border = header_border
-        ws.row_dimensions[hdr_row].height = 26
+        ws.append([make_cell(ws, f"SO SÁNH CẶP [{pair_label}]: {src_lbl} ĐỐI CHIẾU SANG {tgt_lbl}", font=title_font)])
+        ws.append([make_cell(ws, f"Màu xanh = TRÙNG (Có trong {tgt_lbl}) | Màu đỏ = KHÔNG TRÙNG (Không có trong {tgt_lbl})", font=subtitle_font)])
+        ws.append([])
+        ws.row_dimensions[4].height = 26
+        ws.append([make_cell(ws, h, font=header_font, fill=header_fill, border=header_border, align=header_align) for h in full_headers])
 
         m_cols = detect_money_cols(headers)
-        for r_offset, row_data in enumerate(rows):
-            r_idx = hdr_row + 1 + r_offset
+        for row_data in rows:
             code_val = code_key(row_data[code_idx])
             is_dup = (code_val != "" and code_val in target_set)
 
@@ -558,23 +546,22 @@ def export_comparison_excel(selected_pairs, loaded_data, output_path):
 
             row_fill = green_fill if is_dup else red_fill
             row_font = green_font if is_dup else red_font
+            row_font_b = green_font_bold if is_dup else red_font_bold
 
-            full_row = [status_text, note_text] + list(row_data)
-            for c_i, val in enumerate(full_row, start=1):
-                cell = ws.cell(r_idx, c_i, val)
-                cell.fill = row_fill
-                cell.font = Font(name=FONT_FAMILY, size=10, bold=(c_i == 1), color=row_font.color)
-                cell.border = cell_border
-                if c_i == 1:
-                    cell.alignment = Alignment(horizontal="center")
-                if (c_i - 3) in m_cols and isinstance(val, (int, float)):
-                    cell.number_format = "#,##0"
-
-        ws.freeze_panes = "C5"
-        ws.auto_filter.ref = f"A4:{get_column_letter(len(full_headers))}{hdr_row + len(rows)}"
-        auto_fit_columns(ws, 1, len(full_headers), hdr_row + len(rows), {1: 20, 2: 28})
+            out_row = [
+                make_cell(ws, status_text, font=row_font_b, fill=row_fill, border=cell_border, align=center_align),
+                make_cell(ws, note_text, font=row_font, fill=row_fill, border=cell_border),
+            ]
+            for c_idx, val in enumerate(row_data):
+                out_row.append(make_cell(
+                    ws, val, font=row_font, fill=row_fill, border=cell_border,
+                    num_fmt="#,##0" if (c_idx in m_cols and isinstance(val, (int, float))) else None,
+                ))
+            ws.append(out_row)
 
     out_wb.save(output_path)
+    out_wb.close()
+    gc.collect()
 
 
 # ==============================================================================
