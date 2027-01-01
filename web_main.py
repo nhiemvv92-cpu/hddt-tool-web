@@ -219,6 +219,8 @@ def janitor():
             for sid in [k for k, s in SESSIONS.items() if now - s["last"] > SESSION_IDLE or now - s["created"] > SESSION_MAX]:
                 SESSIONS.pop(sid, None)
             live = set(SESSIONS)
+            if NO_LOGIN:
+                live.add("auto-kpi")
         with JOBS_LOCK:
             old = [j for j in JOBS.values()
                    if j.status != "running" and (j.owner not in live or now - j.created > KEEP_SECONDS)]
@@ -543,7 +545,9 @@ class Handler(BaseHTTPRequestHandler):
                 p = (job.out_dir / rel).resolve()
                 if job.out_dir.resolve() not in p.parents or not p.is_file():
                     return self._err(404, "Không có file để tải.")
-                return self._file(p, Path(rel).name)
+                return self._file(p, Path(rel).name,
+                                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                  if rel.lower().endswith(".xlsx") else "application/octet-stream")
             return self._err(404, "Không tìm thấy.")
         except (BrokenPipeError, ConnectionResetError):
             pass
